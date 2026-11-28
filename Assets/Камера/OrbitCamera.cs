@@ -138,6 +138,17 @@ public class OrbitCamera : MonoBehaviour
     public void SetSensitivityY(float sensY) => ySpeed = Mathf.Clamp(sensY, 0.1f, 10f);
     public void SetInvertY(bool invert) => invertY = invert;
 
+    /// <summary>
+    /// Устанавливает вертикальный FOV камеры (вызывается из GameSettings).
+    /// Проверки стен и краёв экрана используют cam.fieldOfView, поэтому пересчитываются автоматически.
+    /// </summary>
+    public void SetFieldOfView(float fov)
+    {
+        fov = Mathf.Clamp(fov, 40f, 110f);
+        if (cam != null)
+            cam.fieldOfView = fov;
+    }
+
     void LateUpdate()
     {
         if (!target) return;
