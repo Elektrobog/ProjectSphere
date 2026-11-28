@@ -127,7 +127,8 @@ public class PauseMenuManager : MonoBehaviour
             bool needsRebuild = pausePanel.transform.Find(WindowObjectName) == null
                              || settingsPanel == null
                              || settingsPanel.transform.Find(WindowObjectName) == null
-                             || settingsPanel.transform.Find(WindowObjectName)?.Find("HorizontalSensInput") == null;
+                             || settingsPanel.transform.Find(WindowObjectName)?.Find("HorizontalSensInput") == null
+                             || settingsPanel.transform.Find(WindowObjectName)?.Find("FovSlider") == null;
 
             if (needsRebuild)
                 GenerateAllMenuButtons(false);
@@ -381,7 +382,7 @@ public class PauseMenuManager : MonoBehaviour
                     settingsPanel.TryGetComponent(out GameSettings gs))
                 {
                     resetBtn.onClick.RemoveAllListeners();
-                    resetBtn.onClick.AddListener(gs.ResetToDefaults);
+                    resetBtn.onClick.AddListener(gs.OnResetClicked);
                 }
             }
         }
@@ -607,7 +608,7 @@ public class PauseMenuManager : MonoBehaviour
         bgImg.color = backdropColor;
         bgImg.raycastTarget = true;
 
-        float settingsHeight = 465f;
+        float settingsHeight = 580f;
         GameObject winGo = CreateUINode(WindowObjectName, panelGo.transform, recordUndo);
         RectTransform winRt = winGo.GetComponent<RectTransform>();
         winRt.anchorMin = winRt.anchorMax = winRt.pivot = new Vector2(0.5f, 0.5f);
@@ -682,7 +683,7 @@ public class PauseMenuManager : MonoBehaviour
         if (fpsLabelGo.TryGetComponent(out Text fpsLblTxt)) fpsLblTxt.alignment = TextAnchor.MiddleLeft;
         curY -= 26f;
 
-        Dropdown dropdown = CreateFpsDropdown(winGo.transform, textTemplate, contentW, curY, recordUndo);
+        Dropdown dropdown = CreateStyledDropdown("FpsDropdown", "60 FPS", winGo.transform, textTemplate, contentW, curY, recordUndo);
         curY -= 28f;
 
         // Живой счётчик текущего FPS для проверки на любом ПК
@@ -694,6 +695,42 @@ public class PauseMenuManager : MonoBehaviour
         if (liveFpsGo.TryGetComponent(out Text liveFpsTxt)) liveFpsTxt.alignment = TextAnchor.MiddleLeft;
         curY -= 38f;
 
+        // 4. FOV камеры (50..100)
+        GameObject fovLabelGo = CreateStyledText("FovLabel", winGo.transform, textTemplate, "Camera FOV", 15, buttonTextColor, false, recordUndo);
+        RectTransform fovLRt = fovLabelGo.GetComponent<RectTransform>();
+        fovLRt.anchorMin = fovLRt.anchorMax = fovLRt.pivot = new Vector2(0.5f, 0.5f);
+        fovLRt.sizeDelta = new Vector2(contentW, 20f);
+        fovLRt.anchoredPosition = new Vector2(0f, curY);
+        if (fovLabelGo.TryGetComponent(out Text fovLblTxt)) fovLblTxt.alignment = TextAnchor.MiddleLeft;
+        curY -= 26f;
+
+        Slider fovSlider = CreateFovSlider(winGo.transform, textTemplate, contentW, curY, recordUndo, out Text fovValueText);
+        curY -= 40f;
+
+        // 5. Разрешение экрана
+        GameObject resLabelGo = CreateStyledText("ResolutionLabel", winGo.transform, textTemplate, "Screen Resolution", 15, buttonTextColor, false, recordUndo);
+        RectTransform resLRt = resLabelGo.GetComponent<RectTransform>();
+        resLRt.anchorMin = resLRt.anchorMax = resLRt.pivot = new Vector2(0.5f, 0.5f);
+        resLRt.sizeDelta = new Vector2(contentW, 20f);
+        resLRt.anchoredPosition = new Vector2(0f, curY);
+        if (resLabelGo.TryGetComponent(out Text resLblTxt)) resLblTxt.alignment = TextAnchor.MiddleLeft;
+        curY -= 26f;
+
+        Dropdown resolutionDropdown = CreateStyledDropdown("ResolutionDropdown", "1920 x 1080", winGo.transform, textTemplate, contentW, curY, recordUndo);
+        curY -= 28f;
+
+        // 6. Режим экрана
+        GameObject modeLabelGo = CreateStyledText("ScreenModeLabel", winGo.transform, textTemplate, "Screen Mode", 15, buttonTextColor, false, recordUndo);
+        RectTransform modeLRt = modeLabelGo.GetComponent<RectTransform>();
+        modeLRt.anchorMin = modeLRt.anchorMax = modeLRt.pivot = new Vector2(0.5f, 0.5f);
+        modeLRt.sizeDelta = new Vector2(contentW, 20f);
+        modeLRt.anchoredPosition = new Vector2(0f, curY);
+        if (modeLabelGo.TryGetComponent(out Text modeLblTxt)) modeLblTxt.alignment = TextAnchor.MiddleLeft;
+        curY -= 26f;
+
+        Dropdown screenModeDropdown = CreateStyledDropdown("ScreenModeDropdown", "Fullscreen", winGo.transform, textTemplate, contentW, curY, recordUndo);
+        curY -= 28f;
+
         GameSettings settingsComp = panelGo.GetComponent<GameSettings>();
         if (settingsComp == null)
             settingsComp = panelGo.AddComponent<GameSettings>();
@@ -704,6 +741,10 @@ public class PauseMenuManager : MonoBehaviour
         settingsComp.verticalSensInput = vertInput;
         settingsComp.fpsDropdown = dropdown;
         settingsComp.currentFpsText = liveFpsTxt;
+        settingsComp.fovSlider = fovSlider;
+        settingsComp.fovValueText = fovValueText;
+        settingsComp.resolutionDropdown = resolutionDropdown;
+        settingsComp.screenModeDropdown = screenModeDropdown;
 
         // Нижний ряд кнопок: Reset и Back
         float gap = 12f;
@@ -723,7 +764,7 @@ public class PauseMenuManager : MonoBehaviour
 
         Button resetBtn = resetBtnObj.GetComponent<Button>();
         if (resetBtn != null)
-            BindButtonAction(resetBtn, settingsComp.ResetToDefaults, recordUndo);
+            BindButtonAction(resetBtn, settingsComp.OnResetClicked, recordUndo);
 
         GameObject backBtnObj = Instantiate(buttonTemplate, winGo.transform);
         backBtnObj.name = "BackButton";
@@ -739,6 +780,15 @@ public class PauseMenuManager : MonoBehaviour
         Button backBtn = backBtnObj.GetComponent<Button>();
         if (backBtn != null)
             BindButtonAction(backBtn, CloseSettings, recordUndo);
+
+        // Панель подтверждения сброса (поверх остальных элементов панели настроек)
+        GameObject resetConfirmGo = CreateResetConfirmPanel(panelGo.transform, buttonTemplate, textTemplate, recordUndo,
+            out Button confirmYesBtn, out Button confirmNoBtn);
+        settingsComp.resetConfirmPanel = resetConfirmGo;
+
+        BindButtonAction(confirmYesBtn, settingsComp.ConfirmReset, recordUndo);
+        BindButtonAction(confirmNoBtn, settingsComp.CancelReset, recordUndo);
+        resetConfirmGo.transform.SetAsLastSibling();
     }
 
     private void CreateSensitivityRow(
@@ -849,9 +899,9 @@ public class PauseMenuManager : MonoBehaviour
         curY -= 40f;
     }
 
-    private Dropdown CreateFpsDropdown(Transform parent, GameObject textTemplate, float contentW, float curY, bool recordUndo)
+    private Dropdown CreateStyledDropdown(string objName, string caption, Transform parent, GameObject textTemplate, float contentW, float curY, bool recordUndo)
     {
-        GameObject dropdownGo = new GameObject("FpsDropdown", typeof(RectTransform), typeof(Image), typeof(Dropdown));
+        GameObject dropdownGo = new GameObject(objName, typeof(RectTransform), typeof(Image), typeof(Dropdown));
         dropdownGo.transform.SetParent(parent, false);
         RectTransform ddRt = dropdownGo.GetComponent<RectTransform>();
         ddRt.anchorMin = ddRt.anchorMax = ddRt.pivot = new Vector2(0.5f, 0.5f);
@@ -867,7 +917,7 @@ public class PauseMenuManager : MonoBehaviour
 
         Dropdown dropdown = dropdownGo.GetComponent<Dropdown>();
 
-        GameObject ddLabelGo = CreateStyledText("Label", dropdownGo.transform, textTemplate, "60 FPS", 16, buttonTextColor, false, recordUndo);
+        GameObject ddLabelGo = CreateStyledText("Label", dropdownGo.transform, textTemplate, caption, 16, buttonTextColor, false, recordUndo);
         RectTransform ddlRt = ddLabelGo.GetComponent<RectTransform>();
         ddlRt.anchorMin = Vector2.zero;
         ddlRt.anchorMax = Vector2.one;
@@ -934,7 +984,7 @@ public class PauseMenuManager : MonoBehaviour
         tcb.pressedColor = buttonPressedColor;
         toggle.colors = tcb;
 
-        GameObject itemLabelGo = CreateStyledText("Item Label", itemGo.transform, textTemplate, "60 FPS", 15, buttonTextColor, false, recordUndo);
+        GameObject itemLabelGo = CreateStyledText("Item Label", itemGo.transform, textTemplate, caption, 15, buttonTextColor, false, recordUndo);
         RectTransform ilRt = itemLabelGo.GetComponent<RectTransform>();
         ilRt.anchorMin = Vector2.zero;
         ilRt.anchorMax = Vector2.one;
@@ -947,6 +997,136 @@ public class PauseMenuManager : MonoBehaviour
         dropdown.itemText = itemText;
 
         return dropdown;
+    }
+
+    private Slider CreateFovSlider(Transform parent, GameObject textTemplate, float contentW, float curY, bool recordUndo, out Text valueText)
+    {
+        float valueWidth = 76f;
+        float spacing = 12f;
+        float sliderWidth = Mathf.Max(120f, contentW - valueWidth - spacing);
+
+        GameObject sliderGo = new GameObject("FovSlider", typeof(RectTransform), typeof(Slider));
+        sliderGo.transform.SetParent(parent, false);
+        RectTransform sRt = sliderGo.GetComponent<RectTransform>();
+        sRt.anchorMin = sRt.anchorMax = sRt.pivot = new Vector2(0.5f, 0.5f);
+        sRt.sizeDelta = new Vector2(sliderWidth, 30f);
+        sRt.anchoredPosition = new Vector2(-(valueWidth + spacing) * 0.5f, curY);
+
+        Slider slider = sliderGo.GetComponent<Slider>();
+        slider.minValue = GameSettings.MinFov;
+        slider.maxValue = GameSettings.MaxFov;
+        slider.wholeNumbers = true;
+
+        GameObject bgSlider = CreateUINode("Background", sliderGo.transform, recordUndo);
+        RectTransform bgSRt = bgSlider.GetComponent<RectTransform>();
+        bgSRt.anchorMin = new Vector2(0f, 0.28f);
+        bgSRt.anchorMax = new Vector2(1f, 0.72f);
+        bgSRt.offsetMin = bgSRt.offsetMax = Vector2.zero;
+        Image bgSImg = bgSlider.AddComponent<Image>();
+        bgSImg.color = new Color(0.15f, 0.22f, 0.3f, 1f);
+
+        GameObject fillArea = CreateUINode("Fill Area", sliderGo.transform, recordUndo);
+        RectTransform faRt = fillArea.GetComponent<RectTransform>();
+        faRt.anchorMin = new Vector2(0f, 0.28f);
+        faRt.anchorMax = new Vector2(1f, 0.72f);
+        faRt.offsetMin = faRt.offsetMax = Vector2.zero;
+
+        GameObject fill = CreateUINode("Fill", fillArea.transform, recordUndo);
+        RectTransform fRt = fill.GetComponent<RectTransform>();
+        fRt.anchorMin = fRt.anchorMax = fRt.pivot = new Vector2(0f, 0.5f);
+        fRt.sizeDelta = Vector2.zero;
+        Image fillImg = fill.AddComponent<Image>();
+        fillImg.color = accentColor;
+        slider.fillRect = fRt;
+
+        GameObject handleArea = CreateUINode("Handle Slide Area", sliderGo.transform, recordUndo);
+        RectTransform haRt = handleArea.GetComponent<RectTransform>();
+        haRt.anchorMin = Vector2.zero;
+        haRt.anchorMax = Vector2.one;
+        haRt.offsetMin = new Vector2(9f, 0f);
+        haRt.offsetMax = new Vector2(-9f, 0f);
+
+        GameObject handle = CreateUINode("Handle", handleArea.transform, recordUndo);
+        RectTransform hRt = handle.GetComponent<RectTransform>();
+        hRt.sizeDelta = new Vector2(18f, 0f);
+        Image handleImg = handle.AddComponent<Image>();
+        handleImg.color = Color.white;
+        slider.handleRect = hRt;
+
+        GameObject valueGo = CreateStyledText("FovValue", parent, textTemplate, "60", 15, accentColor, true, recordUndo);
+        RectTransform vRt = valueGo.GetComponent<RectTransform>();
+        vRt.anchorMin = vRt.anchorMax = vRt.pivot = new Vector2(0.5f, 0.5f);
+        vRt.sizeDelta = new Vector2(valueWidth, 32f);
+        vRt.anchoredPosition = new Vector2((sliderWidth + spacing) * 0.5f, curY);
+        if (valueGo.TryGetComponent(out Text valTxt))
+        {
+            valTxt.alignment = TextAnchor.MiddleCenter;
+            valTxt.supportRichText = false;
+        }
+        valueText = valTxt;
+
+        return slider;
+    }
+
+    private GameObject CreateResetConfirmPanel(Transform panelParent, GameObject buttonTemplate, GameObject textTemplate, bool recordUndo, out Button yesButton, out Button noButton)
+    {
+        GameObject confirmGo = CreateUINode("ResetConfirmPanel", panelParent, recordUndo);
+        RectTransform pRt = confirmGo.GetComponent<RectTransform>();
+        pRt.anchorMin = Vector2.zero;
+        pRt.anchorMax = Vector2.one;
+        pRt.offsetMin = pRt.offsetMax = Vector2.zero;
+
+        Image pImg = confirmGo.AddComponent<Image>();
+        pImg.color = backdropColor;
+        pImg.raycastTarget = true;
+
+        const float confirmWidth = 360f;
+        const float confirmHeight = 190f;
+        GameObject winGo = CreateUINode("ConfirmWindow", confirmGo.transform, recordUndo);
+        RectTransform wRt = winGo.GetComponent<RectTransform>();
+        wRt.anchorMin = wRt.anchorMax = wRt.pivot = new Vector2(0.5f, 0.5f);
+        wRt.sizeDelta = new Vector2(confirmWidth, confirmHeight);
+        wRt.anchoredPosition = Vector2.zero;
+
+        Image wImg = winGo.AddComponent<Image>();
+        wImg.color = windowColor;
+
+        float border = borderThickness > 0.05f ? borderThickness : 2f;
+        Outline wOutline = winGo.AddComponent<Outline>();
+        wOutline.effectColor = new Color(accentColor.r, accentColor.g, accentColor.b, 0.65f);
+        wOutline.effectDistance = new Vector2(border, -border);
+
+        GameObject msgGo = CreateStyledText("ConfirmText", winGo.transform, textTemplate, "Reset all settings to default?", 17, titleColor, true, recordUndo);
+        RectTransform mRt = msgGo.GetComponent<RectTransform>();
+        mRt.anchorMin = new Vector2(0f, 0.5f);
+        mRt.anchorMax = new Vector2(1f, 0.95f);
+        mRt.offsetMin = new Vector2(16f, 0f);
+        mRt.offsetMax = new Vector2(-16f, 0f);
+
+        GameObject yesBtnObj = Instantiate(buttonTemplate, winGo.transform);
+        yesBtnObj.name = "ConfirmYesButton";
+        yesBtnObj.SetActive(true);
+        RectTransform yRt = yesBtnObj.GetComponent<RectTransform>();
+        yRt.anchorMin = yRt.anchorMax = yRt.pivot = new Vector2(0.5f, 0.5f);
+        yRt.sizeDelta = new Vector2(140f, buttonHeight);
+        yRt.anchoredPosition = new Vector2(-80f, -confirmHeight * 0.5f + buttonHeight * 0.5f + 18f);
+        if (applyButtonStyle) StyleButtonVisuals(yesBtnObj, recordUndo);
+        SetButtonLabel(yesBtnObj, "Yes", applyButtonStyle ? Mathf.Max(15, buttonFontSize - 2) : -1, applyButtonStyle ? buttonTextColor : (Color?)null);
+        yesButton = yesBtnObj.GetComponent<Button>();
+
+        GameObject noBtnObj = Instantiate(buttonTemplate, winGo.transform);
+        noBtnObj.name = "ConfirmNoButton";
+        noBtnObj.SetActive(true);
+        RectTransform nRt = noBtnObj.GetComponent<RectTransform>();
+        nRt.anchorMin = nRt.anchorMax = nRt.pivot = new Vector2(0.5f, 0.5f);
+        nRt.sizeDelta = new Vector2(140f, buttonHeight);
+        nRt.anchoredPosition = new Vector2(80f, -confirmHeight * 0.5f + buttonHeight * 0.5f + 18f);
+        if (applyButtonStyle) StyleButtonVisuals(noBtnObj, recordUndo);
+        SetButtonLabel(noBtnObj, "No", applyButtonStyle ? Mathf.Max(15, buttonFontSize - 2) : -1, applyButtonStyle ? buttonTextColor : (Color?)null);
+        noButton = noBtnObj.GetComponent<Button>();
+
+        confirmGo.SetActive(false);
+        return confirmGo;
     }
 
     private void StyleButtonVisuals(GameObject btnObj, bool recordUndo)
