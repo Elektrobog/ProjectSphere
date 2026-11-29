@@ -4,30 +4,29 @@ using UnityEngine;
 using UnityEngine.UI;
 
 /// <summary>
-/// Управление настройками игры: раздельный ввод чувствительности по X/Y (слайдер + поле ввода),
-/// лимит FPS с живым счётчиком кадров, разрешение и режим экрана, FOV камеры (50..100)
-/// и сброс к значениям по умолчанию с подтверждением. Все настройки сохраняются в PlayerPrefs.
+/// Управление настройками игры с отложенным применением:
+/// любые изменения применяются и сохраняются только после нажатия кнопки Apply.
 /// </summary>
 public class GameSettings : MonoBehaviour
 {
     public const string SensXKey = "MouseSensitivityX";
     public const string SensYKey = "MouseSensitivityY";
-    public const string FpsKey = "TargetFPS";
     public const string FovKey = "CameraFOV";
-    public const string ResolutionKey = "Resolution";      // строка вида "1920x1080"
-    public const string ScreenModeKey = "ScreenModeIndex"; // индекс режима экрана
+    public const string FpsKey = "TargetFPS";
+    public const string ScreenModeKey = "ScreenMode";
+    public const string ScreenWidthKey = "ScreenWidth";
+    public const string ScreenHeightKey = "ScreenHeight";
 
     public const float MinSensitivity = 0.1f;
     public const float MaxSensitivity = 10f;
-    public const float DefaultSensitivity = 1.0f; // Базовая чувствительность 1.0
+    public const float DefaultSensitivity = 1.0f;
+
+    public const float MinFov = 50f;
+    public const float MaxFov = 100f;
+    public const float DefaultFov = 60f;
+
     public const int DefaultFpsIndex = 1; // 0 = 30 FPS, 1 = 60 FPS, 2 = 120 FPS, 3 = 180 FPS, 4 = Unlimited
-
-    public const int MinFov = 50;
-    public const int MaxFov = 100;
-    public const int DefaultFov = 60;
-
-    // 0 = Fullscreen (без рамок), 1 = Fullscreen (эксклюзивный), 2 = Windowed
-    public const int DefaultScreenModeIndex = 0;
+    public const int DefaultScreenModeIndex = 0; // 0 = Fullscreen, 1 = Exclusive, 2 = Windowed
 
     [Header("Горизонтальная чувствительность (X)")]
     public Slider horizontalSensSlider;
@@ -37,57 +36,64 @@ public class GameSettings : MonoBehaviour
     public Slider verticalSensSlider;
     public InputField verticalSensInput;
 
+    [Header("Угол обзора (FOV: 50 – 100)")]
+    public Slider fovSlider;
+    public InputField fovInput;
+
+    [Header("Настройки экрана")]
+    public Dropdown screenModeDropdown;
+    public Dropdown resolutionDropdown;
+
     [Header("Лимит FPS")]
     public Dropdown fpsDropdown;
     public Text currentFpsText;
 
-    [Header("Поле зрения камеры (FOV)")]
-    [Tooltip("Слайдер FOV камеры от 50 до 100.")]
-    public Slider fovSlider;
-    [Tooltip("Подпись с текущим значением FOV (необязательно).")]
-    public Text fovValueText;
-
-    [Header("Экран")]
-    [Tooltip("Список доступных разрешений экрана (заполняется автоматически).")]
-    public Dropdown resolutionDropdown;
-    [Tooltip("Режим экрана: Fullscreen / Exclusive Fullscreen / Windowed.")]
-    public Dropdown screenModeDropdown;
-
-    [Header("Сброс настроек")]
-    [Tooltip("Панель подтверждения сброса. Если не задана - сброс применяется сразу, без подтверждения.")]
+    [Header("Кнопки управления и подтверждение")]
+    public Button applyButton;
+    public Text applyButtonLabel;
     public GameObject resetConfirmPanel;
 
     private static readonly int[] FpsValues = { 30, 60, 120, 180, -1 };
     private static readonly FullScreenMode[] ScreenModes =
     {
-        FullScreenMode.FullScreenWindow,     // 0 - Fullscreen (без рамок)
-        FullScreenMode.ExclusiveFullScreen,  // 1 - эксклюзивный полный экран
-        FullScreenMode.Windowed              // 2 - окно
+        FullScreenMode.FullScreenWindow,
+        FullScreenMode.ExclusiveFullScreen,
+        FullScreenMode.Windowed
     };
 
-    private static Resolution[] uniqueResolutions;
+    private static List<Vector2Int> cachedResolutions;
+
+    // Черновые (неприменённые) значения до нажатия Apply
+    private float pendingSensX;
+    private float pendingSensY;
+    private float pendingFov;
+    private int pendingFpsIndex;
+    private int pendingScreenModeIndex;
+    private int pendingResolutionIndex;
+    private bool hasUnsavedChanges;
 
     private float fpsTimer;
     private int fpsFrames;
     private int lastMeasuredFps;
     private bool listenersBound;
 
+    public bool IsResetConfirmOpen => resetConfirmPanel != null && resetConfirmPanel.activeSelf;
+    public bool HasUnsavedChanges => hasUnsavedChanges;
+
     /// <summary>
-    /// Применяет сохранённые настройки сразу при старте сцены, даже если панель настроек выключена.
+    /// Применяет уже сохранённые настройки при старте сцены.
     /// </summary>
     public static void ApplySavedSettings()
     {
         float savedX = Mathf.Clamp(PlayerPrefs.GetFloat(SensXKey, DefaultSensitivity), MinSensitivity, MaxSensitivity);
         float savedY = Mathf.Clamp(PlayerPrefs.GetFloat(SensYKey, DefaultSensitivity), MinSensitivity, MaxSensitivity);
+        float savedFov = Mathf.Clamp(PlayerPrefs.GetFloat(FovKey, DefaultFov), MinFov, MaxFov);
         int savedFpsIndex = Mathf.Clamp(PlayerPrefs.GetInt(FpsKey, DefaultFpsIndex), 0, FpsValues.Length - 1);
-        int savedFov = Mathf.Clamp(PlayerPrefs.GetInt(FovKey, DefaultFov), MinFov, MaxFov);
-        int savedModeIndex = Mathf.Clamp(PlayerPrefs.GetInt(ScreenModeKey, DefaultScreenModeIndex), 0, ScreenModes.Length - 1);
-        string savedResolution = PlayerPrefs.GetString(ResolutionKey, string.Empty);
 
         ApplySensitivityToCamera(savedX, savedY);
         ApplyFovToCamera(savedFov);
         ApplyFpsValue(savedFpsIndex);
-        ApplyDisplaySettings(savedResolution, savedModeIndex);
+        ApplySavedDisplaySettings();
     }
 
     private void Awake()
@@ -102,13 +108,26 @@ public class GameSettings : MonoBehaviour
 
     private void OnEnable()
     {
-        SyncUIFromPrefs();
+        if (resetConfirmPanel != null)
+            resetConfirmPanel.SetActive(false);
+
+        LoadSavedToPending();
         fpsTimer = 0f;
         fpsFrames = 0;
     }
 
+    private void OnDisable()
+    {
+        if (resetConfirmPanel != null)
+            resetConfirmPanel.SetActive(false);
+
+        hasUnsavedChanges = false;
+    }
+
     public void BindUI()
     {
+        EnsureResolutionsCached();
+
         if (!listenersBound)
         {
             if (horizontalSensSlider != null)
@@ -120,7 +139,7 @@ public class GameSettings : MonoBehaviour
 
             if (horizontalSensInput != null)
             {
-                horizontalSensInput.contentType = InputField.ContentType.DecimalNumber;
+                horizontalSensInput.contentType = InputField.ContentType.Standard;
                 horizontalSensInput.onEndEdit.AddListener(OnHorizontalInputSubmitted);
             }
 
@@ -133,13 +152,8 @@ public class GameSettings : MonoBehaviour
 
             if (verticalSensInput != null)
             {
-                verticalSensInput.contentType = InputField.ContentType.DecimalNumber;
+                verticalSensInput.contentType = InputField.ContentType.Standard;
                 verticalSensInput.onEndEdit.AddListener(OnVerticalInputSubmitted);
-            }
-
-            if (fpsDropdown != null)
-            {
-                fpsDropdown.onValueChanged.AddListener(OnFpsDropdownChanged);
             }
 
             if (fovSlider != null)
@@ -150,17 +164,43 @@ public class GameSettings : MonoBehaviour
                 fovSlider.onValueChanged.AddListener(OnFovSliderChanged);
             }
 
-            if (resolutionDropdown != null)
+            if (fovInput != null)
             {
-                resolutionDropdown.onValueChanged.AddListener(OnResolutionDropdownChanged);
+                fovInput.contentType = InputField.ContentType.IntegerNumber;
+                fovInput.onEndEdit.AddListener(OnFovInputSubmitted);
             }
 
             if (screenModeDropdown != null)
-            {
-                screenModeDropdown.onValueChanged.AddListener(OnScreenModeDropdownChanged);
-            }
+                screenModeDropdown.onValueChanged.AddListener(OnScreenModeChanged);
+
+            if (resolutionDropdown != null)
+                resolutionDropdown.onValueChanged.AddListener(OnResolutionChanged);
+
+            if (fpsDropdown != null)
+                fpsDropdown.onValueChanged.AddListener(OnFpsDropdownChanged);
 
             listenersBound = true;
+        }
+
+        if (screenModeDropdown != null && screenModeDropdown.options.Count != ScreenModes.Length)
+        {
+            screenModeDropdown.options = new List<Dropdown.OptionData>
+            {
+                new Dropdown.OptionData("Fullscreen"),
+                new Dropdown.OptionData("Exclusive"),
+                new Dropdown.OptionData("Windowed")
+            };
+        }
+
+        if (resolutionDropdown != null)
+        {
+            var resOptions = new List<Dropdown.OptionData>(cachedResolutions.Count);
+            for (int i = 0; i < cachedResolutions.Count; i++)
+            {
+                Vector2Int r = cachedResolutions[i];
+                resOptions.Add(new Dropdown.OptionData($"{r.x} x {r.y}"));
+            }
+            resolutionDropdown.options = resOptions;
         }
 
         if (fpsDropdown != null && fpsDropdown.options.Count != FpsValues.Length)
@@ -175,50 +215,77 @@ public class GameSettings : MonoBehaviour
             };
         }
 
-        SyncUIFromPrefs();
+        LoadSavedToPending();
     }
 
-    private void SyncUIFromPrefs()
+    /// <summary>
+    /// Загружает сохранённые значения из PlayerPrefs в черновик и обновляет UI без применения.
+    /// </summary>
+    public void LoadSavedToPending()
     {
-        float savedX = Mathf.Clamp(PlayerPrefs.GetFloat(SensXKey, DefaultSensitivity), MinSensitivity, MaxSensitivity);
-        float savedY = Mathf.Clamp(PlayerPrefs.GetFloat(SensYKey, DefaultSensitivity), MinSensitivity, MaxSensitivity);
-        int savedFpsIndex = Mathf.Clamp(PlayerPrefs.GetInt(FpsKey, DefaultFpsIndex), 0, FpsValues.Length - 1);
-        int savedFov = Mathf.Clamp(PlayerPrefs.GetInt(FovKey, DefaultFov), MinFov, MaxFov);
-        int savedModeIndex = Mathf.Clamp(PlayerPrefs.GetInt(ScreenModeKey, DefaultScreenModeIndex), 0, ScreenModes.Length - 1);
-        string savedResolution = PlayerPrefs.GetString(ResolutionKey, string.Empty);
+        EnsureResolutionsCached();
 
+        pendingSensX = Mathf.Clamp(PlayerPrefs.GetFloat(SensXKey, DefaultSensitivity), MinSensitivity, MaxSensitivity);
+        pendingSensY = Mathf.Clamp(PlayerPrefs.GetFloat(SensYKey, DefaultSensitivity), MinSensitivity, MaxSensitivity);
+        pendingFov = Mathf.Clamp(PlayerPrefs.GetFloat(FovKey, DefaultFov), MinFov, MaxFov);
+        pendingFpsIndex = Mathf.Clamp(PlayerPrefs.GetInt(FpsKey, DefaultFpsIndex), 0, FpsValues.Length - 1);
+        pendingScreenModeIndex = Mathf.Clamp(PlayerPrefs.GetInt(ScreenModeKey, DefaultScreenModeIndex), 0, ScreenModes.Length - 1);
+        pendingResolutionIndex = GetSavedResolutionIndex();
+
+        SyncUIFromPending();
+        SetDirty(false);
+        UpdateFpsLabel();
+    }
+
+    private void SyncUIFromPending()
+    {
         if (horizontalSensSlider != null)
-            horizontalSensSlider.SetValueWithoutNotify(savedX);
+            horizontalSensSlider.SetValueWithoutNotify(pendingSensX);
         if (horizontalSensInput != null)
-            horizontalSensInput.SetTextWithoutNotify(FormatSens(savedX));
+            horizontalSensInput.SetTextWithoutNotify(FormatFloat(pendingSensX));
 
         if (verticalSensSlider != null)
-            verticalSensSlider.SetValueWithoutNotify(savedY);
+            verticalSensSlider.SetValueWithoutNotify(pendingSensY);
         if (verticalSensInput != null)
-            verticalSensInput.SetTextWithoutNotify(FormatSens(savedY));
+            verticalSensInput.SetTextWithoutNotify(FormatFloat(pendingSensY));
+
+        if (fovSlider != null)
+            fovSlider.SetValueWithoutNotify(pendingFov);
+        if (fovInput != null)
+            fovInput.SetTextWithoutNotify(Mathf.RoundToInt(pendingFov).ToString(CultureInfo.InvariantCulture));
+
+        if (screenModeDropdown != null)
+        {
+            screenModeDropdown.SetValueWithoutNotify(pendingScreenModeIndex);
+            screenModeDropdown.RefreshShownValue();
+        }
+
+        if (resolutionDropdown != null && cachedResolutions.Count > 0)
+        {
+            resolutionDropdown.SetValueWithoutNotify(pendingResolutionIndex);
+            resolutionDropdown.RefreshShownValue();
+        }
 
         if (fpsDropdown != null)
         {
-            fpsDropdown.SetValueWithoutNotify(savedFpsIndex);
+            fpsDropdown.SetValueWithoutNotify(pendingFpsIndex);
             fpsDropdown.RefreshShownValue();
         }
+    }
 
-        SyncDisplayUI(savedResolution, savedModeIndex);
+    private void SetDirty(bool dirty)
+    {
+        hasUnsavedChanges = dirty;
 
-        if (fovSlider != null)
-            fovSlider.SetValueWithoutNotify(savedFov);
-        if (fovValueText != null)
-            fovValueText.text = "FOV: " + savedFov;
+        if (applyButton != null)
+            applyButton.interactable = dirty;
 
-        ApplySensitivityToCamera(savedX, savedY);
-        ApplyFovToCamera(savedFov);
-        ApplyFpsValue(savedFpsIndex);
-        UpdateFpsLabel();
+        if (applyButtonLabel != null)
+            applyButtonLabel.text = dirty ? "Apply *" : "Apply";
     }
 
     private void Update()
     {
-        // Считаем реальный FPS по unscaledDeltaTime, чтобы счётчик работал даже на паузе
         float dt = Time.unscaledDeltaTime;
         if (dt <= 0f) return;
 
@@ -234,287 +301,173 @@ public class GameSettings : MonoBehaviour
         }
     }
 
-    // --- Горизонтальная чувствительность (X) ---
+    // --- Обработчики UI (меняют только черновик, без немедленного применения) ---
 
     public void OnHorizontalSliderChanged(float value)
     {
-        float clamped = Mathf.Round(Mathf.Clamp(value, MinSensitivity, MaxSensitivity) * 100f) / 100f;
+        pendingSensX = Mathf.Round(Mathf.Clamp(value, MinSensitivity, MaxSensitivity) * 100f) / 100f;
         if (horizontalSensInput != null)
-            horizontalSensInput.SetTextWithoutNotify(FormatSens(clamped));
+            horizontalSensInput.SetTextWithoutNotify(FormatFloat(pendingSensX));
 
-        SetHorizontalSensitivity(clamped);
+        SetDirty(true);
     }
 
     public void OnHorizontalInputSubmitted(string rawText)
     {
-        float current = PlayerPrefs.GetFloat(SensXKey, DefaultSensitivity);
-        float parsed = ParseSensitivityInput(rawText, current);
+        pendingSensX = ParseClampedFloat(rawText, pendingSensX, MinSensitivity, MaxSensitivity);
 
         if (horizontalSensSlider != null)
-            horizontalSensSlider.SetValueWithoutNotify(parsed);
+            horizontalSensSlider.SetValueWithoutNotify(pendingSensX);
         if (horizontalSensInput != null)
-            horizontalSensInput.SetTextWithoutNotify(FormatSens(parsed));
+            horizontalSensInput.SetTextWithoutNotify(FormatFloat(pendingSensX));
 
-        SetHorizontalSensitivity(parsed);
+        SetDirty(true);
     }
-
-    private void SetHorizontalSensitivity(float value)
-    {
-        PlayerPrefs.SetFloat(SensXKey, value);
-        PlayerPrefs.Save();
-
-        OrbitCamera cam = FindAnyObjectByType<OrbitCamera>(FindObjectsInactive.Include);
-        if (cam != null)
-            cam.SetSensitivityX(value);
-    }
-
-    // --- Вертикальная чувствительность (Y) ---
 
     public void OnVerticalSliderChanged(float value)
     {
-        float clamped = Mathf.Round(Mathf.Clamp(value, MinSensitivity, MaxSensitivity) * 100f) / 100f;
+        pendingSensY = Mathf.Round(Mathf.Clamp(value, MinSensitivity, MaxSensitivity) * 100f) / 100f;
         if (verticalSensInput != null)
-            verticalSensInput.SetTextWithoutNotify(FormatSens(clamped));
+            verticalSensInput.SetTextWithoutNotify(FormatFloat(pendingSensY));
 
-        SetVerticalSensitivity(clamped);
+        SetDirty(true);
     }
 
     public void OnVerticalInputSubmitted(string rawText)
     {
-        float current = PlayerPrefs.GetFloat(SensYKey, DefaultSensitivity);
-        float parsed = ParseSensitivityInput(rawText, current);
+        pendingSensY = ParseClampedFloat(rawText, pendingSensY, MinSensitivity, MaxSensitivity);
 
         if (verticalSensSlider != null)
-            verticalSensSlider.SetValueWithoutNotify(parsed);
+            verticalSensSlider.SetValueWithoutNotify(pendingSensY);
         if (verticalSensInput != null)
-            verticalSensInput.SetTextWithoutNotify(FormatSens(parsed));
+            verticalSensInput.SetTextWithoutNotify(FormatFloat(pendingSensY));
 
-        SetVerticalSensitivity(parsed);
+        SetDirty(true);
     }
-
-    private void SetVerticalSensitivity(float value)
-    {
-        PlayerPrefs.SetFloat(SensYKey, value);
-        PlayerPrefs.Save();
-
-        OrbitCamera cam = FindAnyObjectByType<OrbitCamera>(FindObjectsInactive.Include);
-        if (cam != null)
-            cam.SetSensitivityY(value);
-    }
-
-    // --- Лимит FPS ---
-
-    public void OnFpsDropdownChanged(int index)
-    {
-        int clampedIndex = Mathf.Clamp(index, 0, FpsValues.Length - 1);
-        ApplyFpsValue(clampedIndex);
-        PlayerPrefs.SetInt(FpsKey, clampedIndex);
-        PlayerPrefs.Save();
-        UpdateFpsLabel();
-    }
-
-    // --- FOV камеры ---
 
     public void OnFovSliderChanged(float value)
     {
-        int fov = Mathf.RoundToInt(Mathf.Clamp(value, MinFov, MaxFov));
-        SetFov(fov);
+        pendingFov = Mathf.Round(Mathf.Clamp(value, MinFov, MaxFov));
+        if (fovInput != null)
+            fovInput.SetTextWithoutNotify(Mathf.RoundToInt(pendingFov).ToString(CultureInfo.InvariantCulture));
+
+        SetDirty(true);
     }
 
-    private void SetFov(int fov)
+    public void OnFovInputSubmitted(string rawText)
     {
-        fov = Mathf.Clamp(fov, MinFov, MaxFov);
-
-        PlayerPrefs.SetInt(FovKey, fov);
-        PlayerPrefs.Save();
+        pendingFov = Mathf.Round(ParseClampedFloat(rawText, pendingFov, MinFov, MaxFov));
 
         if (fovSlider != null)
-            fovSlider.SetValueWithoutNotify(fov);
-        if (fovValueText != null)
-            fovValueText.text = "FOV: " + fov;
+            fovSlider.SetValueWithoutNotify(pendingFov);
+        if (fovInput != null)
+            fovInput.SetTextWithoutNotify(Mathf.RoundToInt(pendingFov).ToString(CultureInfo.InvariantCulture));
 
-        ApplyFovToCamera(fov);
+        SetDirty(true);
     }
 
-    // --- Экран: разрешение и режим ---
-
-    public void OnResolutionDropdownChanged(int index)
+    public void OnScreenModeChanged(int index)
     {
-        Resolution[] resolutions = GetUniqueResolutions();
-        if (resolutions == null || resolutions.Length == 0) return;
+        pendingScreenModeIndex = Mathf.Clamp(index, 0, ScreenModes.Length - 1);
+        SetDirty(true);
+    }
 
-        int clampedIndex = Mathf.Clamp(index, 0, resolutions.Length - 1);
-        Resolution res = resolutions[clampedIndex];
+    public void OnResolutionChanged(int index)
+    {
+        EnsureResolutionsCached();
+        if (cachedResolutions.Count == 0) return;
 
-        PlayerPrefs.SetString(ResolutionKey, res.width + "x" + res.height);
+        pendingResolutionIndex = Mathf.Clamp(index, 0, cachedResolutions.Count - 1);
+        SetDirty(true);
+    }
+
+    public void OnFpsDropdownChanged(int index)
+    {
+        pendingFpsIndex = Mathf.Clamp(index, 0, FpsValues.Length - 1);
+        SetDirty(true);
+    }
+
+    // --- Применение по кнопке Apply ---
+
+    public void ApplyChanges()
+    {
+        EnsureResolutionsCached();
+
+        // Фиксируем актуальный текст из полей ввода, если игрок нажал Apply не снимая фокус с поля
+        if (horizontalSensInput != null)
+            pendingSensX = ParseClampedFloat(horizontalSensInput.text, pendingSensX, MinSensitivity, MaxSensitivity);
+        if (verticalSensInput != null)
+            pendingSensY = ParseClampedFloat(verticalSensInput.text, pendingSensY, MinSensitivity, MaxSensitivity);
+        if (fovInput != null)
+            pendingFov = Mathf.Round(ParseClampedFloat(fovInput.text, pendingFov, MinFov, MaxFov));
+
+        SyncUIFromPending();
+
+        PlayerPrefs.SetFloat(SensXKey, pendingSensX);
+        PlayerPrefs.SetFloat(SensYKey, pendingSensY);
+        PlayerPrefs.SetFloat(FovKey, pendingFov);
+        PlayerPrefs.SetInt(FpsKey, pendingFpsIndex);
+        PlayerPrefs.SetInt(ScreenModeKey, pendingScreenModeIndex);
+
+        if (cachedResolutions.Count > 0)
+        {
+            Vector2Int res = cachedResolutions[Mathf.Clamp(pendingResolutionIndex, 0, cachedResolutions.Count - 1)];
+            PlayerPrefs.SetInt(ScreenWidthKey, res.x);
+            PlayerPrefs.SetInt(ScreenHeightKey, res.y);
+        }
+
         PlayerPrefs.Save();
 
-        int modeIndex = Mathf.Clamp(PlayerPrefs.GetInt(ScreenModeKey, DefaultScreenModeIndex), 0, ScreenModes.Length - 1);
-        ApplyDisplaySettings(res.width + "x" + res.height, modeIndex);
+        ApplySensitivityToCamera(pendingSensX, pendingSensY);
+        ApplyFovToCamera(pendingFov);
+        ApplyFpsValue(pendingFpsIndex);
+        ApplyDisplaySettings(pendingScreenModeIndex, pendingResolutionIndex);
+
+        UpdateFpsLabel();
+        SetDirty(false);
     }
 
-    public void OnScreenModeDropdownChanged(int index)
+    public void DiscardPendingChanges()
     {
-        int clampedIndex = Mathf.Clamp(index, 0, ScreenModes.Length - 1);
-        PlayerPrefs.SetInt(ScreenModeKey, clampedIndex);
-        PlayerPrefs.Save();
-
-        string savedResolution = PlayerPrefs.GetString(ResolutionKey, string.Empty);
-        ApplyDisplaySettings(savedResolution, clampedIndex);
+        LoadSavedToPending();
     }
 
-    private void SyncDisplayUI(string savedResolution, int savedModeIndex)
-    {
-        Resolution[] resolutions = GetUniqueResolutions();
+    // --- Сброс с подтверждением ---
 
-        if (resolutionDropdown != null)
-        {
-            var options = new List<Dropdown.OptionData>();
-            foreach (Resolution r in resolutions)
-                options.Add(new Dropdown.OptionData(r.width + " x " + r.height));
-            resolutionDropdown.options = options;
-
-            int index = FindResolutionIndex(resolutions, savedResolution);
-            resolutionDropdown.SetValueWithoutNotify(index);
-            resolutionDropdown.RefreshShownValue();
-        }
-
-        if (screenModeDropdown != null)
-        {
-            if (screenModeDropdown.options.Count != ScreenModes.Length)
-            {
-                screenModeDropdown.options = new List<Dropdown.OptionData>
-                {
-                    new Dropdown.OptionData("Fullscreen"),
-                    new Dropdown.OptionData("Exclusive Fullscreen"),
-                    new Dropdown.OptionData("Windowed")
-                };
-            }
-
-            screenModeDropdown.SetValueWithoutNotify(savedModeIndex);
-            screenModeDropdown.RefreshShownValue();
-        }
-    }
-
-    private static Resolution[] GetUniqueResolutions()
-    {
-        // Список разрешений не меняется за время работы, кэшируем
-        if (uniqueResolutions != null && uniqueResolutions.Length > 0)
-            return uniqueResolutions;
-
-        var seen = new HashSet<long>();
-        var list = new List<Resolution>();
-        foreach (Resolution r in Screen.resolutions)
-        {
-            long key = ((long)r.width << 32) | (uint)r.height;
-            if (seen.Add(key))
-                list.Add(r);
-        }
-
-        uniqueResolutions = list.ToArray();
-        return uniqueResolutions;
-    }
-
-    private static int FindResolutionIndex(Resolution[] resolutions, string savedResolution)
-    {
-        // Сначала ищем сохранённое разрешение
-        if (!string.IsNullOrEmpty(savedResolution))
-        {
-            for (int i = 0; i < resolutions.Length; i++)
-            {
-                if (resolutions[i].width + "x" + resolutions[i].height == savedResolution)
-                    return i;
-            }
-        }
-
-        // Иначе выбираем текущее разрешение экрана
-        Resolution current = Screen.currentResolution;
-        for (int i = 0; i < resolutions.Length; i++)
-        {
-            if (resolutions[i].width == current.width && resolutions[i].height == current.height)
-                return i;
-        }
-
-        return 0;
-    }
-
-    private static void ApplyDisplaySettings(string savedResolution, int modeIndex)
-    {
-        if (Application.isEditor)
-            return; // В редакторе Unity смену разрешения не применяем
-
-        FullScreenMode mode = ScreenModes[Mathf.Clamp(modeIndex, 0, ScreenModes.Length - 1)];
-
-        int width = 0, height = 0;
-        if (!string.IsNullOrEmpty(savedResolution))
-        {
-            string[] parts = savedResolution.Split('x');
-            if (parts.Length == 2 &&
-                int.TryParse(parts[0], out width) &&
-                int.TryParse(parts[1], out height) &&
-                width > 0 && height > 0)
-            {
-                Screen.SetResolution(width, height, mode);
-                return;
-            }
-        }
-
-        Screen.fullScreenMode = mode;
-    }
-
-    private static void ApplyFovToCamera(int fov)
-    {
-        OrbitCamera cam = FindAnyObjectByType<OrbitCamera>(FindObjectsInactive.Include);
-        if (cam != null)
-            cam.SetFieldOfView(fov);
-    }
-
-    // --- Сброс настроек ---
-
-    /// <summary>
-    /// Вызывается кнопкой "Сбросить настройки". Показывает панель подтверждения,
-    /// если она назначена, иначе сбрасывает сразу.
-    /// </summary>
-    public void OnResetClicked()
+    public void RequestReset()
     {
         if (resetConfirmPanel != null)
             resetConfirmPanel.SetActive(true);
         else
-            ResetToDefaults();
+            ConfirmResetToDefaults();
     }
 
-    /// <summary>
-    /// Кнопка "Да" на панели подтверждения.
-    /// </summary>
-    public void ConfirmReset()
-    {
-        if (resetConfirmPanel != null)
-            resetConfirmPanel.SetActive(false);
-
-        ResetToDefaults();
-    }
-
-    /// <summary>
-    /// Кнопка "Нет" на панели подтверждения.
-    /// </summary>
     public void CancelReset()
     {
         if (resetConfirmPanel != null)
             resetConfirmPanel.SetActive(false);
     }
 
-    public void ResetToDefaults()
+    public void ConfirmResetToDefaults()
     {
-        PlayerPrefs.SetFloat(SensXKey, DefaultSensitivity);
-        PlayerPrefs.SetFloat(SensYKey, DefaultSensitivity);
-        PlayerPrefs.SetInt(FpsKey, DefaultFpsIndex);
-        PlayerPrefs.SetInt(FovKey, DefaultFov);
-        PlayerPrefs.SetInt(ScreenModeKey, DefaultScreenModeIndex);
-        PlayerPrefs.DeleteKey(ResolutionKey); // разрешение по умолчанию - текущее экрана
-        PlayerPrefs.Save();
+        EnsureResolutionsCached();
 
-        SyncUIFromPrefs();
+        pendingSensX = DefaultSensitivity;
+        pendingSensY = DefaultSensitivity;
+        pendingFov = DefaultFov;
+        pendingFpsIndex = DefaultFpsIndex;
+        pendingScreenModeIndex = DefaultScreenModeIndex;
+        pendingResolutionIndex = cachedResolutions.Count > 0 ? cachedResolutions.Count - 1 : 0;
+
+        SyncUIFromPending();
+
+        if (resetConfirmPanel != null)
+            resetConfirmPanel.SetActive(false);
+
+        ApplyChanges();
     }
+
+    // --- Применение к движку и камере ---
 
     private static void ApplySensitivityToCamera(float sensX, float sensY)
     {
@@ -526,13 +479,95 @@ public class GameSettings : MonoBehaviour
         }
     }
 
+    private static void ApplyFovToCamera(float fov)
+    {
+        float clampedFov = Mathf.Clamp(fov, MinFov, MaxFov);
+        OrbitCamera orbitCam = FindAnyObjectByType<OrbitCamera>(FindObjectsInactive.Include);
+        if (orbitCam != null)
+        {
+            orbitCam.SetFov(clampedFov);
+            return;
+        }
+
+        if (Camera.main != null)
+            Camera.main.fieldOfView = clampedFov;
+    }
+
     private static void ApplyFpsValue(int index)
     {
         if (index < 0 || index >= FpsValues.Length) return;
 
         int targetFps = FpsValues[index];
-        QualitySettings.vSyncCount = 0; // Отключаем VSync, иначе Unity игнорирует targetFrameRate
+        QualitySettings.vSyncCount = 0;
         Application.targetFrameRate = targetFps;
+    }
+
+    private static void ApplySavedDisplaySettings()
+    {
+        EnsureResolutionsCached();
+        int modeIndex = Mathf.Clamp(PlayerPrefs.GetInt(ScreenModeKey, DefaultScreenModeIndex), 0, ScreenModes.Length - 1);
+        int resIndex = GetSavedResolutionIndex();
+        ApplyDisplaySettings(modeIndex, resIndex);
+    }
+
+    private static void ApplyDisplaySettings(int modeIndex, int resIndex)
+    {
+        EnsureResolutionsCached();
+        FullScreenMode mode = ScreenModes[Mathf.Clamp(modeIndex, 0, ScreenModes.Length - 1)];
+
+        if (cachedResolutions.Count > 0)
+        {
+            Vector2Int res = cachedResolutions[Mathf.Clamp(resIndex, 0, cachedResolutions.Count - 1)];
+            Screen.SetResolution(res.x, res.y, mode);
+        }
+        else
+        {
+            Screen.fullScreenMode = mode;
+        }
+    }
+
+    private static void EnsureResolutionsCached()
+    {
+        if (cachedResolutions != null && cachedResolutions.Count > 0)
+            return;
+
+        cachedResolutions = new List<Vector2Int>();
+        Resolution[] all = Screen.resolutions;
+
+        for (int i = 0; i < all.Length; i++)
+        {
+            Vector2Int candidate = new Vector2Int(all[i].width, all[i].height);
+            if (!cachedResolutions.Contains(candidate))
+                cachedResolutions.Add(candidate);
+        }
+
+        if (cachedResolutions.Count == 0)
+        {
+            cachedResolutions.Add(new Vector2Int(1280, 720));
+            cachedResolutions.Add(new Vector2Int(1920, 1080));
+            Vector2Int current = new Vector2Int(Screen.width, Screen.height);
+            if (!cachedResolutions.Contains(current))
+                cachedResolutions.Add(current);
+        }
+
+        cachedResolutions.Sort((a, b) => a.x != b.x ? a.x.CompareTo(b.x) : a.y.CompareTo(b.y));
+    }
+
+    private static int GetSavedResolutionIndex()
+    {
+        EnsureResolutionsCached();
+        if (cachedResolutions.Count == 0) return 0;
+
+        int targetW = PlayerPrefs.GetInt(ScreenWidthKey, Screen.width);
+        int targetH = PlayerPrefs.GetInt(ScreenHeightKey, Screen.height);
+
+        for (int i = 0; i < cachedResolutions.Count; i++)
+        {
+            if (cachedResolutions[i].x == targetW && cachedResolutions[i].y == targetH)
+                return i;
+        }
+
+        return cachedResolutions.Count - 1;
     }
 
     private void UpdateFpsLabel()
@@ -542,24 +577,22 @@ public class GameSettings : MonoBehaviour
         int target = Application.targetFrameRate;
         string targetStr = target <= 0 ? "Unlimited" : target + " FPS";
         string measuredStr = lastMeasuredFps > 0 ? lastMeasuredFps + " FPS" : "...";
-        currentFpsText.text = $"Current: {measuredStr}  |  Target: {targetStr}";
+        currentFpsText.text = $"Current: {measuredStr}   |   Target: {targetStr}";
     }
 
-    private static float ParseSensitivityInput(string raw, float fallback)
+    private static float ParseClampedFloat(string raw, float fallback, float min, float max)
     {
         if (string.IsNullOrWhiteSpace(raw))
             return fallback;
 
         string normalized = raw.Trim().Replace(',', '.');
         if (float.TryParse(normalized, NumberStyles.Float, CultureInfo.InvariantCulture, out float val))
-        {
-            return Mathf.Round(Mathf.Clamp(val, MinSensitivity, MaxSensitivity) * 100f) / 100f;
-        }
+            return Mathf.Round(Mathf.Clamp(val, min, max) * 100f) / 100f;
 
         return fallback;
     }
 
-    private static string FormatSens(float value)
+    private static string FormatFloat(float value)
     {
         return value.ToString("0.##", CultureInfo.InvariantCulture);
     }

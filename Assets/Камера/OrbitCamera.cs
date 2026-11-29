@@ -18,8 +18,14 @@ public class OrbitCamera : MonoBehaviour
     [Min(0.05f)] public float maxPivotLag = 0.35f;
 
     [Header("Чувствительность")]
-    [Range(0.1f, 10f)] public float xSpeed = 5f;
-    [Range(0.1f, 10f)] public float ySpeed = 5f;
+    [Tooltip("Базовая горизонтальная скорость поворота.")]
+    [Range(0.1f, 20f)] public float xSpeed = 5f;
+    [Tooltip("Базовая вертикальная скорость поворота.")]
+    [Range(0.1f, 20f)] public float ySpeed = 5f;
+    [Tooltip("Пользовательский множитель горизонтальной чувствительности (1.0 = базовая).")]
+    [Range(0.1f, 10f)] public float sensitivityX = 1f;
+    [Tooltip("Пользовательский множитель вертикальной чувствительности (1.0 = базовая).")]
+    [Range(0.1f, 10f)] public float sensitivityY = 1f;
     public bool invertY = false;
 
     public float yMinLimit = -20f;
@@ -82,9 +88,6 @@ public class OrbitCamera : MonoBehaviour
         obstacleFade = GetComponent<CameraObstacleFade>();
         if (obstacleFade != null && obstacleFade.playerTarget == null && target != null)
             obstacleFade.playerTarget = target;
-
-        Cursor.lockState = CursorLockMode.Locked;
-        Cursor.visible = false;
     }
 
     void OnDestroy()
@@ -127,27 +130,29 @@ public class OrbitCamera : MonoBehaviour
         }
     }
 
+    // --- Публичные методы для меню настроек (GameSettings) ---
+
     public void SetSensitivity(float uniformSens)
     {
         float clamped = Mathf.Clamp(uniformSens, 0.1f, 10f);
-        xSpeed = clamped;
-        ySpeed = clamped;
+        sensitivityX = clamped;
+        sensitivityY = clamped;
     }
 
-    public void SetSensitivityX(float sensX) => xSpeed = Mathf.Clamp(sensX, 0.1f, 10f);
-    public void SetSensitivityY(float sensY) => ySpeed = Mathf.Clamp(sensY, 0.1f, 10f);
+    public void SetSensitivityX(float sensX) => sensitivityX = Mathf.Clamp(sensX, 0.1f, 10f);
+    public void SetSensitivityY(float sensY) => sensitivityY = Mathf.Clamp(sensY, 0.1f, 10f);
     public void SetInvertY(bool invert) => invertY = invert;
 
-    /// <summary>
-    /// Устанавливает вертикальный FOV камеры (вызывается из GameSettings).
-    /// Проверки стен и краёв экрана используют cam.fieldOfView, поэтому пересчитываются автоматически.
-    /// </summary>
-    public void SetFieldOfView(float fov)
+    public void SetFov(float fov)
     {
-        fov = Mathf.Clamp(fov, 40f, 110f);
+        if (cam == null)
+            cam = GetComponent<Camera>();
+
         if (cam != null)
-            cam.fieldOfView = fov;
+            cam.fieldOfView = Mathf.Clamp(fov, 30f, 120f);
     }
+
+    // ----------------------------------------------------------
 
     void LateUpdate()
     {
@@ -166,17 +171,19 @@ public class OrbitCamera : MonoBehaviour
         {
             bool isGamepad = lookAction.activeControl?.device is Gamepad;
             float ySign = invertY ? 1f : -1f;
+            float effectiveX = xSpeed * sensitivityX;
+            float effectiveY = ySpeed * sensitivityY;
 
             if (isGamepad)
             {
                 float mult = gamepadBaseSpeed * dt;
-                targetXAngle += lookInput.x * xSpeed * mult;
-                targetYAngle += ySign * lookInput.y * ySpeed * mult;
+                targetXAngle += lookInput.x * effectiveX * mult;
+                targetYAngle += ySign * lookInput.y * effectiveY * mult;
             }
             else
             {
-                targetXAngle += lookInput.x * xSpeed * mouseBaseScale;
-                targetYAngle += ySign * lookInput.y * mouseBaseScale;
+                targetXAngle += lookInput.x * effectiveX * mouseBaseScale;
+                targetYAngle += ySign * lookInput.y * effectiveY * mouseBaseScale;
             }
 
             targetYAngle = Mathf.Clamp(targetYAngle, yMinLimit, yMaxLimit);
