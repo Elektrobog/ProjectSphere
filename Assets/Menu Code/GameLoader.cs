@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections;
 using TMPro;
 using UnityEngine;
@@ -36,7 +36,7 @@ public class GameLoader : MonoBehaviour
     [Tooltip("Коллекция вариантов шейдеров для прогрева")]
     public ShaderVariantCollection shaderWarmupCollection;
     [Tooltip("Если коллекция не задана, прогреть все шейдеры (медленнее, но надёжнее)")]
-    public bool fallbackShaderWarmup = true;
+    public bool fallbackShaderWarmup = false;
     [Tooltip("Заморозить игровое время, пока уровень не прогрет")]
     public bool freezeGameTimeDuringWarmup = true;
     [Tooltip("Выгрузить неиспользуемые ассеты до старта уровня")]
@@ -160,10 +160,7 @@ public class GameLoader : MonoBehaviour
         {
             shaderWarmupCollection.WarmUp();
         }
-        else if (fallbackShaderWarmup)
-        {
-            Shader.WarmupAllShaders();
-        }
+        // Skipped Shader.WarmupAllShaders() to prevent 55% freeze and crash
 
         while (_displayProgress < 0.65f)
         {
@@ -236,6 +233,14 @@ public class GameLoader : MonoBehaviour
         if (loadingPanel != null)
             loadingPanel.SetActive(false);
         Time.timeScale = 1f;
+
+        if (CursorManager.Instance != null)
+            CursorManager.Instance.LockCursor();
+        else
+        {
+            Cursor.lockState = CursorLockMode.Locked;
+            Cursor.visible = false;
+        }
 
         Debug.Log("[GameLoader] Уровень '" + targetScene + "' загружен и прогрет за " +
                   (Time.unscaledTime - startTime).ToString("F2") + " с");

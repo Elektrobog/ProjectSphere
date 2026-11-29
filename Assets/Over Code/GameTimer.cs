@@ -1,11 +1,11 @@
 using UnityEngine;
-using TMPro;              // важно добавить!
+using TMPro;              // пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ!
 using UnityEngine.Events;
 
 public class GameTimer : MonoBehaviour
 {
     [Header("UI Reference")]
-    public TMP_Text timerText;             // теперь TMP_Text вместо Text
+    public TMP_Text timerText;             // пїЅпїЅпїЅпїЅпїЅпїЅ TMP_Text пїЅпїЅпїЅпїЅпїЅпїЅ Text
 
     [Header("Events")]
     public UnityEvent onTimerStart;
@@ -19,16 +19,42 @@ public class GameTimer : MonoBehaviour
 
     void Start()
     {
-        ResetTimer(); // сразу показываем нули
+        ResetTimer(); // пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅ
     }
 
     void Update()
     {
+        int mode = PlayerPrefs.GetInt("SpeedrunTimerMode", 0);
+        ApplySpeedrunTimerMode(mode);
+
         if (isRunning)
         {
             elapsedTime += Time.deltaTime;
             UpdateDisplay();
         }
+    }
+
+    public void ApplySpeedrunTimerMode(int mode) // 0 = Always, 1 = Only In Game, 2 = Off
+    {
+        if (timerText == null) return;
+
+        bool shouldShow = false;
+        bool isPaused = Time.timeScale <= 0.0001f;
+
+        switch (mode)
+        {
+            case 0: // Always
+                shouldShow = true;
+                break;
+            case 1: // Only In Game
+                shouldShow = !isPaused;
+                break;
+            case 2: // Off
+                shouldShow = false;
+                break;
+        }
+
+        timerText.gameObject.SetActive(shouldShow);
     }
 
     void UpdateDisplay()
@@ -73,6 +99,12 @@ public class GameTimer : MonoBehaviour
     {
         ResetTimer();
         StartTimer();
+    }
+
+    public void SetTimerVisibility(bool visible)
+    {
+        if (timerText != null)
+            timerText.gameObject.SetActive(visible);
     }
 
     public float GetElapsedTime() => elapsedTime;

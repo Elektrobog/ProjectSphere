@@ -1,0 +1,1 @@
+﻿param([string]$Task); while ($true) { gemini --yolo -p $Task; if ($LASTEXITCODE -eq 0) { Write-Host "Done!" -ForegroundColor Green; break }; Write-Host "Rate limit hit. Waiting 65 seconds..." -ForegroundColor Yellow; Start-Sleep -Seconds 65 }
